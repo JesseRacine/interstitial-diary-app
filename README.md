@@ -60,7 +60,7 @@ folder). The program is not code-signed, so Windows SmartScreen warns the first 
 | `src-tauri/src/` | The native side: on Windows it opens the window with its data folder beside the program, and first deletes any old saved copy of the site (`journal-data\EBWebView\Default\Service Worker`) |
 | `src-tauri/tauri.windows.conf.json` | Windows only: the same window, but opened by `lib.rs` instead of by Tauri |
 | `src-tauri/windows/Read me.txt` | The note that ships in the Windows folder |
-| `src-tauri/android/MainActivity.kt` | Android: keeps the app clear of the status bar, camera cutout and keyboard; deletes any old saved copy of the site at startup |
+| `src-tauri/android/MainActivity.kt` | Android: keeps the app clear of the status bar, camera cutout and keyboard; deletes any old saved copy of the site at startup; gives the web app a way to save Export zips (Android's Save dialog, with the file name filled in) |
 | `src-tauri/icons/` | Icons, made with `npx tauri icon src-tauri/app-icon.svg` |
 
 **Why the old saved copy is deleted by the app.** The web app is also a PWA, and a browser saves a copy of a PWA (a

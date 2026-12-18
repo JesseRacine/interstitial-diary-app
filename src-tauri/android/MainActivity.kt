@@ -2,19 +2,40 @@ package io.github.jesseracine.interstitialdiary
 
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.util.Base64
 import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.OutputStream
 
 // Replaces the MainActivity that `tauri android init` generates (the build workflow copies this file over it).
 //
 // Android draws the app under the status bar, the camera cutout and the navigation bar ("edge to edge"). The web app
 // knows nothing about those, so its header ended up under the clock. Here the web view is pushed in by exactly the
 // space those take, and by the keyboard when it is open, and the strip behind the bars gets the web app's background
-// colour so it looks like part of the page.
+// color so it looks like part of the page.
+//
+// It also gives the web app a way to save files (Settings > Export), which the web view alone can't do well: see ZipSaver.
 class MainActivity : TauriActivity() {
+  private val saver = ZipSaver()
+  private val createZip = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+    saver.chosen(uri)
+  }
+  @Volatile private var journalView: WebView? = null
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    journalView = webView
+    webView.addJavascriptInterface(saver, "InterstitialSaver")
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     removeSavedSite() // before the web view exists
@@ -60,9 +81,106 @@ class MainActivity : TauriActivity() {
     paintBackground()
   }
 
-  // The web app's --bg colours (index.css): light and dark, following the phone's setting like the status bar icons do.
+  // The web app's --bg colors (index.css): light and dark, following the phone's setting like the status bar icons do.
   private fun paintBackground() {
     val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     window.decorView.setBackgroundColor(Color.parseColor(if (night) "#161513" else "#f7f5f1"))
+  }
+
+  // Saving an export zip (the web app's src/lib/saveFile.ts uses this as window.InterstitialSaver). In the web view a
+  // plain download does nothing, and the browser's own save dialog loses the file name (the file came out as
+  // "invalid.zip"). So the web app calls begin(name): Android's Save dialog opens with the name filled in; the web app
+  // polls status() until a file is chosen ("open"), or "canceled" / "error: ..."; then sends the bytes as base64 in
+  // chunks with write(), and finish() closes the file (abort() closes and deletes a half-written one). One save at a
+  // time. The methods run on the web view's own background thread, so the dialog is opened on the main thread.
+  // Only the journal's own page (tauri.localhost) may open the dialog.
+  inner class ZipSaver {
+    @Volatile private var state = "idle"
+    @Volatile private var file: Uri? = null
+    @Volatile private var out: OutputStream? = null
+
+    @JavascriptInterface
+    fun begin(name: String): Boolean {
+      synchronized(this) {
+        if (state == "picking" || state == "open") return false
+        state = "picking"
+      }
+      runOnUiThread {
+        val host = journalView?.url?.let { Uri.parse(it).host }
+        if (host != "tauri.localhost") {
+          state = "error: Saving is only for the journal itself."
+          return@runOnUiThread
+        }
+        try {
+          createZip.launch(name)
+        } catch (e: Exception) {
+          state = "error: " + (e.message ?: "The Save dialog could not open.")
+        }
+      }
+      return true
+    }
+
+    // On the main thread, when the Save dialog closes: the chosen file, or null when canceled.
+    fun chosen(uri: Uri?) {
+      if (uri == null) {
+        state = "canceled"
+        return
+      }
+      try {
+        out = contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("The file could not be opened.")
+        file = uri
+        state = "open"
+      } catch (e: Exception) {
+        state = "error: " + (e.message ?: "The file could not be opened.")
+      }
+    }
+
+    @JavascriptInterface
+    fun status(): String = state
+
+    @JavascriptInterface
+    fun write(base64: String): String {
+      val o = out ?: return "No file is open."
+      return try {
+        o.write(Base64.decode(base64, Base64.DEFAULT))
+        ""
+      } catch (e: Exception) {
+        e.message ?: "The file could not be written."
+      }
+    }
+
+    @JavascriptInterface
+    fun finish(): String {
+      val o = out ?: return "No file is open."
+      return try {
+        o.close()
+        ""
+      } catch (e: Exception) {
+        e.message ?: "The file could not be finished."
+      } finally {
+        out = null
+        file = null
+        state = "idle"
+      }
+    }
+
+    @JavascriptInterface
+    fun abort() {
+      try {
+        out?.close()
+      } catch (ignored: Exception) {
+        // closing a broken file: nothing more to do
+      }
+      file?.let {
+        try {
+          DocumentsContract.deleteDocument(contentResolver, it)
+        } catch (ignored: Exception) {
+          // a half-written file that can't be deleted stays; the person can delete it
+        }
+      }
+      out = null
+      file = null
+      state = "idle"
+    }
   }
 }
