@@ -57,11 +57,16 @@ fn remove_saved_site(data_dir: &std::path::Path) {
     let _ = std::fs::remove_dir_all(data_dir.join("EBWebView").join("Default").join("Service Worker"));
 }
 
-// `journal-data` beside the program. None when it cannot be created (a read-only place such as Program Files): the
-// app then still opens, with its data in the usual AppData folder, rather than not starting at all.
+// `journal-data` beside the program. None when it cannot be created or written to (a read-only place such as Program
+// Files, a write-protected USB stick, or a `journal-data` folder that is itself read-only): the app then still opens,
+// with its data in the usual AppData folder, rather than not starting at all. An existing folder is not enough, so a
+// small file is written and deleted to be sure (a leftover one from a crash is simply overwritten next time).
 #[cfg(windows)]
 fn portable_data_dir() -> Option<std::path::PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.join("journal-data");
     std::fs::create_dir_all(&dir).ok()?;
+    let probe = dir.join(".write-test");
+    std::fs::write(&probe, b"").ok()?;
+    let _ = std::fs::remove_file(&probe);
     Some(dir)
 }
