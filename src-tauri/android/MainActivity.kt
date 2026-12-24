@@ -91,8 +91,9 @@ class MainActivity : TauriActivity() {
   // plain download does nothing, and the browser's own save dialog loses the file name (the file came out as
   // "invalid.zip"). So the web app calls begin(name): Android's Save dialog opens with the name filled in; the web app
   // polls status() until a file is chosen ("open"), or "canceled" / "error: ..."; then sends the bytes as base64 in
-  // chunks with write(), and finish() closes the file (abort() closes and deletes a half-written one). One save at a
-  // time. The methods run on the web view's own background thread, so the dialog is opened on the main thread.
+  // chunks with write(), and finish() closes the file. abort() closes and deletes a half-written one, and so does a
+  // finish() that fails. One save at a time. The methods run on the web view's own background thread, so the dialog is
+  // opened on the main thread.
   // Only the journal's own page (tauri.localhost) may open the dialog.
   inner class ZipSaver {
     @Volatile private var state = "idle"
@@ -152,16 +153,16 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun finish(): String {
       val o = out ?: return "No file is open."
-      return try {
+      try {
         o.close()
-        ""
       } catch (e: Exception) {
-        e.message ?: "The file could not be finished."
-      } finally {
-        out = null
-        file = null
-        state = "idle"
+        abort() // the file is not complete: delete it while it is still known which one it is
+        return e.message ?: "The file could not be finished."
       }
+      out = null
+      file = null
+      state = "idle"
+      return ""
     }
 
     @JavascriptInterface
